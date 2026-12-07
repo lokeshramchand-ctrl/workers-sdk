@@ -5,4 +5,4 @@
 
 Fix the startup sweep keeping stale temp directories when their owner's process ID was reused
 
-The sweep skipped any `.wrangler/tmp` entry whose recorded owner process was still running. After a wrangler session crashed, its process ID could be reused by an unrelated process, which kept the orphaned directory until that process exited. A running wrangler session now refreshes its owner file hourly, and the sweep only treats an owner as live when its process is running and the owner file was refreshed within the last 24 hours.
+Wrangler could leave temp directories in `.wrangler/tmp` for as long as an unrelated process kept the process ID of a crashed wrangler session. Those directories are now removed once their owner has stopped running for a week, even if the process ID has been reused. Running wrangler sessions, including ones suspended for less than a week, keep their directories.

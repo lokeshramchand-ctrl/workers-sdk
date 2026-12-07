@@ -49,9 +49,12 @@ describe("getWranglerTmpDir() owner heartbeat", () => {
 		tmp.remove();
 		expect(fs.existsSync(tmp.path)).toBe(false);
 		expect(fs.existsSync(ownerFile)).toBe(false);
-		// A stopped heartbeat must not recreate the owner file.
+		// Recreate an aged owner file. A leaked timer would refresh its mtime.
+		fs.writeFileSync(ownerFile, String(process.pid));
+		fs.utimesSync(ownerFile, twoDaysAgo, twoDaysAgo);
+		const stoppedMs = fs.statSync(ownerFile).mtimeMs;
 		vi.advanceTimersByTime(60 * 60 * 1000);
-		expect(fs.existsSync(ownerFile)).toBe(false);
+		expect(fs.statSync(ownerFile).mtimeMs).toBe(stoppedMs);
 	});
 });
 
@@ -108,13 +111,31 @@ describe("sweepStaleWranglerTmpDirs()", () => {
 		const reused = path.join(tmpRoot, "dev-abc123");
 		fs.mkdirSync(reused);
 		fs.writeFileSync(`${reused}.pid`, String(process.pid));
-		ageDir(`${reused}.pid`, 2 * 24 * 60 * 60 * 1000);
-		ageDir(reused, 2 * 24 * 60 * 60 * 1000);
+		ageDir(`${reused}.pid`, 8 * 24 * 60 * 60 * 1000);
+		ageDir(reused, 8 * 24 * 60 * 60 * 1000);
 
 		sweepStaleWranglerTmpDirs(tmpRoot);
 
 		expect(fs.existsSync(reused)).toBe(false);
 		expect(fs.existsSync(`${reused}.pid`)).toBe(false);
+	});
+
+	it("keeps a live owner whose heartbeat is recent but past the orphan age", ({
+		expect,
+	}) => {
+		// A suspended laptop can leave a live session's heartbeat old for days.
+		// Only the longer heartbeat window may decide that the owner is gone.
+		const tmpRoot = path.join(process.cwd(), ".wrangler", "tmp");
+		fs.mkdirSync(tmpRoot, { recursive: true });
+		const suspended = path.join(tmpRoot, "dev-suspended");
+		fs.mkdirSync(suspended);
+		fs.writeFileSync(`${suspended}.pid`, String(process.pid));
+		ageDir(`${suspended}.pid`, 3 * 24 * 60 * 60 * 1000);
+		ageDir(suspended, 3 * 24 * 60 * 60 * 1000);
+
+		sweepStaleWranglerTmpDirs(tmpRoot);
+
+		expect(fs.existsSync(suspended)).toBe(true);
 	});
 
 	it("removes stale dirs whose owning process has exited", ({ expect }) => {

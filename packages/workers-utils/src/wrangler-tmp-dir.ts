@@ -30,11 +30,17 @@ export function getWranglerHiddenDirPath(
 const STALE_WRANGLER_TMP_DIR_MS = 24 * 60 * 60 * 1000;
 
 /**
- * How often a running owner refreshes its owner file. It must stay well below
- * `STALE_WRANGLER_TMP_DIR_MS`, so an owner that is still running never looks
- * stale to the sweep.
+ * How often a running owner refreshes its owner file.
  */
 const OWNER_HEARTBEAT_MS = 60 * 60 * 1000;
+
+/**
+ * How long an owner's heartbeat may be missing before the owner is treated as
+ * gone even though its PID is running. Longer than the orphan threshold so a
+ * laptop suspended overnight does not lose a live session's bundle directory.
+ * A reused PID is then swept after this window rather than kept indefinitely.
+ */
+const OWNER_HEARTBEAT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Tracks tmp roots already swept by this process so repeated
@@ -86,7 +92,7 @@ function isProcessAlive(pid: number): boolean {
 /**
  * Whether the directory's owner is still running. A PID alone is not enough:
  * the OS can reuse it for an unrelated process after a crash, so the owner
- * must also have refreshed its owner file within the staleness threshold.
+ * must also have refreshed its owner file within `OWNER_HEARTBEAT_STALE_MS`.
  */
 function isLiveOwner(dirPath: string): boolean {
 	const pid = readOwnerPid(dirPath);
@@ -95,7 +101,7 @@ function isLiveOwner(dirPath: string): boolean {
 	}
 	try {
 		const heartbeatMs = fs.statSync(ownerFilePath(dirPath)).mtimeMs;
-		return heartbeatMs >= Date.now() - STALE_WRANGLER_TMP_DIR_MS;
+		return heartbeatMs >= Date.now() - OWNER_HEARTBEAT_STALE_MS;
 	} catch {
 		return false;
 	}
