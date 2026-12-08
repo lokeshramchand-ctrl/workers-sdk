@@ -47,6 +47,7 @@ describe("getWranglerTmpDir() owner heartbeat", () => {
 		expect(fs.statSync(ownerFile).mtimeMs).toBeGreaterThan(agedMs);
 
 		tmp.remove();
+		expect(vi.getTimerCount()).toBe(0);
 		expect(fs.existsSync(tmp.path)).toBe(false);
 		expect(fs.existsSync(ownerFile)).toBe(false);
 		// Recreate an aged owner file. A leaked timer would refresh its mtime.
@@ -75,12 +76,28 @@ describe("sweepStaleWranglerTmpDirs()", () => {
 		const fresh = path.join(tmpRoot, "bundle-fresh");
 		fs.mkdirSync(stale);
 		fs.mkdirSync(fresh);
-		ageDir(stale, 2 * 24 * 60 * 60 * 1000);
+		ageDir(stale, 8 * 24 * 60 * 60 * 1000);
 
 		sweepStaleWranglerTmpDirs(tmpRoot);
 
 		expect(fs.existsSync(stale)).toBe(false);
 		expect(fs.existsSync(fresh)).toBe(true);
+	});
+
+	it("keeps owner-less dirs younger than the heartbeat window", ({
+		expect,
+	}) => {
+		// Dirs from older wrangler versions have no owner file, and their session
+		// may still be running, so they get the longer window rather than 24 hours.
+		const tmpRoot = path.join(process.cwd(), ".wrangler", "tmp");
+		fs.mkdirSync(tmpRoot, { recursive: true });
+		const legacy = path.join(tmpRoot, "dev-legacy");
+		fs.mkdirSync(legacy);
+		ageDir(legacy, 3 * 24 * 60 * 60 * 1000);
+
+		sweepStaleWranglerTmpDirs(tmpRoot);
+
+		expect(fs.existsSync(legacy)).toBe(true);
 	});
 
 	it("keeps stale-looking dirs owned by a live process", ({ expect }) => {
@@ -176,14 +193,14 @@ describe("sweepStaleWranglerTmpDirs()", () => {
 		fs.mkdirSync(tmpRoot, { recursive: true });
 		const orphan = path.join(tmpRoot, "bundle-orphan");
 		fs.mkdirSync(orphan);
-		ageDir(orphan, 2 * 24 * 60 * 60 * 1000);
+		ageDir(orphan, 8 * 24 * 60 * 60 * 1000);
 
 		sweepStaleWranglerTmpDirs(tmpRoot);
 		expect(fs.existsSync(orphan)).toBe(false);
 
 		// Recreate an equally stale entry; the cached root must skip rescanning.
 		fs.mkdirSync(orphan);
-		ageDir(orphan, 2 * 24 * 60 * 60 * 1000);
+		ageDir(orphan, 8 * 24 * 60 * 60 * 1000);
 		sweepStaleWranglerTmpDirs(tmpRoot);
 		expect(fs.existsSync(orphan)).toBe(true);
 	});

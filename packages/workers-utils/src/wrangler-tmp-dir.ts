@@ -23,9 +23,8 @@ export function getWranglerHiddenDirPath(
 }
 
 /**
- * Maximum age of a `.wrangler/tmp/*` entry before we treat it as orphaned and
- * eligible for the startup sweep. Tuned to avoid touching any directory a
- * concurrent wrangler session might still own.
+ * Maximum age of an owned `.wrangler/tmp/*` entry before we treat it as orphaned
+ * and eligible for the startup sweep, once its owner is no longer live.
  */
 const STALE_WRANGLER_TMP_DIR_MS = 24 * 60 * 60 * 1000;
 
@@ -39,6 +38,8 @@ const OWNER_HEARTBEAT_MS = 60 * 60 * 1000;
  * gone even though its PID is running. Longer than the orphan threshold so a
  * laptop suspended overnight does not lose a live session's bundle directory.
  * A reused PID is then swept after this window rather than kept indefinitely.
+ * Directories with no owner file (from older wrangler versions) also wait this
+ * long, since an older session may still be running in them.
  */
 const OWNER_HEARTBEAT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -143,7 +144,6 @@ export function sweepStaleWranglerTmpDirs(tmpRoot: string): void {
 	const dirNames = new Set(
 		entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
 	);
-	const cutoff = Date.now() - STALE_WRANGLER_TMP_DIR_MS;
 	for (const entry of entries) {
 		// Owner files whose directory has already been removed are orphans.
 		if (entry.isFile() && entry.name.endsWith(OWNER_FILE_SUFFIX)) {
@@ -162,8 +162,11 @@ export function sweepStaleWranglerTmpDirs(tmpRoot: string): void {
 		if (isLiveOwner(entryPath)) {
 			continue;
 		}
+		const staleAfterMs = fs.existsSync(ownerFilePath(entryPath))
+			? STALE_WRANGLER_TMP_DIR_MS
+			: OWNER_HEARTBEAT_STALE_MS;
 		try {
-			if (fs.statSync(entryPath).mtimeMs < cutoff) {
+			if (fs.statSync(entryPath).mtimeMs < Date.now() - staleAfterMs) {
 				removeDirSync(entryPath);
 				removeFileQuietly(ownerFilePath(entryPath));
 			}
